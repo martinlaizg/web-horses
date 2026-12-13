@@ -22,17 +22,32 @@ const databaseReady = new Promise((resolve, reject) => {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			key TEXT NOT NULL UNIQUE,
 			name TEXT NOT NULL,
-			default_price REAL NOT NULL
+			default_price REAL NOT NULL,
+			show_in_dashboard INTEGER NOT NULL DEFAULT 1
 		);
 
-		INSERT OR IGNORE INTO supplies (key, name, default_price) VALUES
-			('paja', 'Paja', 4.5),
-			('alfalfa', 'Alfalfa', 5.5),
-			('baio', 'Baio', 5),
-			('viruta', 'Viruta', 7);
+		INSERT OR IGNORE INTO supplies (key, name, default_price, show_in_dashboard) VALUES
+			('paja', 'Paja', 4.5, 1),
+			('alfalfa', 'Alfalfa', 5.5, 1),
+			('baio', 'Baio', 5, 1),
+			('viruta', 'Viruta', 7, 1);
 	`, (error) => {
 		if (error) return reject(error);
-		database.all("PRAGMA table_info(orders)", (pragmaError, columns) => {
+		database.all("PRAGMA table_info(supplies)", (supplyPragmaError, supplyColumns) => {
+			if (supplyPragmaError) return reject(supplyPragmaError);
+			const hasShowInDashboard = supplyColumns.some((column) => column.name === "show_in_dashboard");
+			if (!hasShowInDashboard) {
+				database.run("ALTER TABLE supplies ADD COLUMN show_in_dashboard INTEGER NOT NULL DEFAULT 1", (alterError) => {
+					if (alterError) return reject(alterError);
+					initializeOrders();
+				});
+				return;
+			}
+			initializeOrders();
+		});
+
+		function initializeOrders() {
+			database.all("PRAGMA table_info(orders)", (pragmaError, columns) => {
 			if (pragmaError) return reject(pragmaError);
 			const hasOrderDate = columns.some((column) => column.name === "order_date");
 			if (hasOrderDate) {
@@ -49,7 +64,8 @@ const databaseReady = new Promise((resolve, reject) => {
 					(updateError) => updateError ? reject(updateError) : resolve(),
 				);
 			});
-		});
+			});
+		}
 	});
 });
 
@@ -115,7 +131,7 @@ function deleteOrder(id) {
 function listSupplies() {
 	return databaseReady.then(() => new Promise((resolve, reject) => {
 		database.all(
-			"SELECT id, key, name, default_price FROM supplies ORDER BY id ASC",
+			"SELECT id, key, name, default_price, show_in_dashboard FROM supplies ORDER BY id ASC",
 			(error, rows) => {
 				if (error) return reject(error);
 				resolve(rows.map((row) => ({
@@ -123,13 +139,14 @@ function listSupplies() {
 					key: row.key,
 					name: row.name,
 					defaultPrice: row.default_price,
+					showInDashboard: Boolean(row.show_in_dashboard),
 				})));
 			},
 		);
 	}));
 }
 
-function createSupply(name, defaultPrice) {
+function createSupply(name, defaultPrice, showInDashboard = true) {
 	return databaseReady.then(() => new Promise((resolve, reject) => {
 		const keyBase = name
 			.normalize("NFD")
@@ -139,21 +156,21 @@ function createSupply(name, defaultPrice) {
 			.replace(/^-|-$/g, "") || "suministro";
 		const key = `${keyBase}-${Date.now().toString(36)}`;
 		database.run(
-			"INSERT INTO supplies (key, name, default_price) VALUES (?, ?, ?)",
-			[key, name, defaultPrice],
+			"INSERT INTO supplies (key, name, default_price, show_in_dashboard) VALUES (?, ?, ?, ?)",
+			[key, name, defaultPrice, showInDashboard ? 1 : 0],
 			function (error) {
 				if (error) return reject(error);
-				resolve({ id: this.lastID, key, name, defaultPrice });
+				resolve({ id: this.lastID, key, name, defaultPrice, showInDashboard });
 			},
 		);
 	}));
 }
 
-function updateSupply(id, name, defaultPrice) {
+function updateSupply(id, name, defaultPrice, showInDashboard = true) {
 	return databaseReady.then(() => new Promise((resolve, reject) => {
 		database.run(
-			"UPDATE supplies SET name = ?, default_price = ? WHERE id = ?",
-			[name, defaultPrice, id],
+			"UPDATE supplies SET name = ?, default_price = ?, show_in_dashboard = ? WHERE id = ?",
+			[name, defaultPrice, showInDashboard ? 1 : 0, id],
 			function (error) {
 				if (error) return reject(error);
 				resolve(this.changes > 0);

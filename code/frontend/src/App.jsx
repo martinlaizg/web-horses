@@ -18,11 +18,23 @@ const initialItems = [
 	{ key: "viruta", name: "Viruta", quantity: 0, price: 7, selected: false },
 ];
 
+const viewRoutes = {
+	dashboard: "/",
+	order: "/nuevo-pedido",
+	history: "/historial",
+	config: "/configuracion",
+};
+
+function getViewFromPath() {
+	const entry = Object.entries(viewRoutes).find(([, path]) => path === window.location.pathname);
+	return entry?.[0] || "dashboard";
+}
+
 export default function App() {
 	const [items, setItems] = useState(initialItems);
 	const [history, setHistory] = useState([]);
 	const [supplies, setSupplies] = useState([]);
-	const [activeView, setActiveView] = useState("order");
+	const [activeView, setActiveView] = useState(getViewFromPath);
 	const [supplyName, setSupplyName] = useState("");
 	const [supplyPrice, setSupplyPrice] = useState("0.00");
 	const [editingSupplyId, setEditingSupplyId] = useState(null);
@@ -80,14 +92,57 @@ export default function App() {
 			});
 		});
 
+		const periodEnd = new Date();
+		periodEnd.setHours(23, 59, 59, 999);
+		const periodStart = new Date(periodEnd);
+		periodStart.setMonth(periodStart.getMonth() - 6);
+		periodStart.setHours(0, 0, 0, 0);
+		const periodWeeks = Math.max((periodEnd.getTime() - periodStart.getTime()) / (7 * 24 * 60 * 60 * 1000), 1);
+		const periodOrders = history.slice().filter((order) => {
+			const date = new Date(`${getOrderDate(order).slice(0, 10)}T12:00:00`);
+			return !Number.isNaN(date.getTime()) && date >= periodStart && date <= periodEnd;
+		});
+		const weeklyConsumption = supplies
+			.filter((supply) => supply.showInDashboard !== false)
+			.map((supply) => {
+				let totalQuantity = 0;
+				let orderCount = 0;
+
+				periodOrders.forEach((order) => {
+					const item = (order.items || []).find((entry) => entry.key === supply.key);
+					const quantity = Number(item?.quantity) || 0;
+					if (quantity > 0) {
+						totalQuantity += quantity;
+						orderCount += 1;
+					}
+				});
+
+				return {
+					key: supply.key,
+					name: supply.name,
+					unitsPerWeek: totalQuantity / periodWeeks,
+					orderCount,
+				};
+			})
+			.sort((first, second) => second.unitsPerWeek - first.unitsPerWeek);
+
 		return {
 			orderCount: history.length,
 			totalSpent,
 			average: history.length > 0 ? totalSpent / history.length : 0,
 			totalUnits,
 			consumption: Array.from(consumption.values()).sort((first, second) => second.quantity - first.quantity),
+			weeklyConsumption,
 		};
-	}, [history]);
+	}, [history, supplies]);
+
+	useEffect(() => {
+		function syncViewWithLocation() {
+			setActiveView(getViewFromPath());
+		}
+		window.addEventListener("popstate", syncViewWithLocation);
+		return () => window.removeEventListener("popstate", syncViewWithLocation);
+	}, []);
 
 	useEffect(() => {
 		fetch("/api/orders")
@@ -170,7 +225,7 @@ export default function App() {
 		setPendingQuantity("1");
 		setPendingPrice("0.00");
 		setOrderDate(getOrderDate(order).slice(0, 10));
-		setActiveView("order");
+		navigateToView("order");
 		setMessage("Editando pedido.");
 	}
 
@@ -209,7 +264,7 @@ export default function App() {
 		}
 
 		const supply = await response.json();
-		setSupplies((current) => [...current, supply]);
+		setSupplies((current) => [...current, { ...supply, showInDashboard: true }]);
 		setItems((current) => [...current, {
 			key: supply.key,
 			name: supply.name,
@@ -239,7 +294,11 @@ export default function App() {
 		const response = await fetch(`/api/supplies/${supply.id}`, {
 			method: "PUT",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ name, defaultPrice }),
+			body: JSON.stringify({
+				name,
+				defaultPrice,
+				showInDashboard: supply.showInDashboard !== false,
+			}),
 		});
 		if (!response.ok) {
 			setMessage("No se pudo actualizar el suministro.");
@@ -247,13 +306,37 @@ export default function App() {
 		}
 
 		setSupplies((current) => current.map((item) =>
-			item.id === supply.id ? { ...item, name, defaultPrice } : item,
+			item.id === supply.id
+				? { ...item, name, defaultPrice, showInDashboard: supply.showInDashboard !== false }
+				: item,
 		));
 		setItems((current) => current.map((item) =>
 			item.key === supply.key ? { ...item, name, price: defaultPrice } : item,
 		));
 		setEditingSupplyId(null);
 		setMessage("Suministro actualizado correctamente.");
+	}
+
+	async function setSupplyVisibility(supply, showInDashboard) {
+		const response = await fetch(`/api/supplies/${supply.id}`, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				name: supply.name,
+				defaultPrice: supply.defaultPrice,
+				showInDashboard,
+			}),
+		});
+		if (!response.ok) {
+			setMessage("No se pudo actualizar la configuración del suministro.");
+			return;
+		}
+		setSupplies((current) => current.map((item) =>
+			item.id === supply.id ? { ...item, showInDashboard } : item,
+		));
+		setMessage(showInDashboard
+			? `${supply.name} se mostrará en las estadísticas.`
+			: `${supply.name} se ocultará de las estadísticas.`);
 	}
 
 	async function removeSupply(supply) {
@@ -272,6 +355,14 @@ export default function App() {
 		setItems((current) => current.filter((item) => item.key !== supply.key));
 		setEditingSupplyId(null);
 		setMessage("Suministro eliminado correctamente.");
+	}
+
+	function navigateToView(view) {
+		const path = viewRoutes[view] || viewRoutes.dashboard;
+		if (window.location.pathname !== path) {
+			window.history.pushState({}, "", path);
+		}
+		setActiveView(view);
 	}
 
 	function toggleItem(key) {
@@ -326,30 +417,90 @@ export default function App() {
 				</div>
 				<div className="nav-actions">
 					<button
+						className={activeView === "dashboard" ? "nav-button active" : "nav-button"}
+						type="button"
+						onClick={() => navigateToView("dashboard")}
+					>
+						Inicio
+					</button>
+					<button
 						className={activeView === "order" ? "nav-button active" : "nav-button"}
 						type="button"
-						onClick={() => setActiveView("order")}
+						onClick={() => navigateToView("order")}
 					>
-						Pedido
+						Nuevo pedido
 					</button>
 					<button
 						className={activeView === "history" ? "nav-button active" : "nav-button"}
 						type="button"
-						onClick={() => setActiveView("history")}
+						onClick={() => navigateToView("history")}
 					>
 						Historial
 					</button>
 					<button
 						className={activeView === "config" ? "nav-button active" : "nav-button"}
 						type="button"
-						onClick={() => setActiveView("config")}
+						onClick={() => navigateToView("config")}
 					>
 						Configuración
 					</button>
 				</div>
 			</nav>
-			<main className={activeView === "config" || activeView === "history" ? "app single-column-app" : "app"}>
-				{activeView === "history" ? (
+			<main className={activeView === "config" || activeView === "history" || activeView === "dashboard" ? "app single-column-app" : "app"}>
+				{activeView === "dashboard" ? (
+					<section className="dashboard">
+						<header className="dashboard-header">
+							<div>
+								<p className="eyebrow">Resumen general</p>
+								<h1>Consumo y pedidos</h1>
+							</div>
+							<button type="button" onClick={() => navigateToView("order")}>Nuevo pedido</button>
+						</header>
+						<section className="card dashboard-consumption dashboard-consumption-top">
+							<header className="header">
+								<p className="eyebrow">Últimos 6 meses</p>
+							</header>
+							{statistics.weeklyConsumption.length === 0 ? (
+								<p className="order-empty">No hay suministros visibles en estadísticas.</p>
+							) : (
+								<ul className="dashboard-consumption-list">
+									{statistics.weeklyConsumption.map((item) => (
+										<li key={item.key}>
+											<div>
+												<span>{item.name}</span>
+												<strong>{item.unitsPerWeek.toFixed(1)} uds./sem.</strong>
+											</div>
+											<span>{item.orderCount === 0 ? "Sin pedidos" : item.orderCount === 1 ? "1 pedido en 6 meses" : `${item.orderCount} pedidos en 6 meses`}</span>
+										</li>
+									))}
+								</ul>
+							)}
+						</section>
+						<div className="dashboard-columns">
+							<section className="card dashboard-recent">
+								<header className="header">
+									<p className="eyebrow">Actividad reciente</p>
+									<h2>Últimos pedidos</h2>
+								</header>
+								{history.length === 0 ? (
+									<p className="order-empty">Todavía no hay pedidos registrados.</p>
+								) : (
+									<ul className="dashboard-order-list">
+										{history.slice(0, 5).map((order) => (
+											<li key={order.id}>
+												<div>
+													<time dateTime={getOrderDate(order)}>{formatRelativeDate(getOrderDate(order))}</time>
+													<strong>{formatCurrency(order.total)}</strong>
+												</div>
+												<button type="button" onClick={() => editOrder(order)}>Editar</button>
+											</li>
+										))}
+									</ul>
+								)}
+							</section>
+						</div>
+					</section>
+				) : activeView === "history" ? (
 					<section className="card history-dashboard">
 						<header className="header">
 							<p className="eyebrow">Resumen</p>
@@ -374,15 +525,15 @@ export default function App() {
 							</article>
 						</div>
 						<section className="consumption-panel">
-							<h2>Consumo por suministro</h2>
-							{statistics.consumption.length === 0 ? (
-								<p>No hay consumo registrado.</p>
+							<h2>Consumo medio semanal · Últimos 6 meses</h2>
+							{statistics.weeklyConsumption.length === 0 ? (
+								<p>No hay suministros visibles en estadísticas.</p>
 							) : (
 								<ul>
-									{statistics.consumption.map((item) => (
-										<li key={item.name}>
+									{statistics.weeklyConsumption.map((item) => (
+										<li key={item.key}>
 											<span>{item.name}</span>
-											<strong>{item.quantity} uds. · {formatCurrency(item.spent)}</strong>
+											<strong>{item.unitsPerWeek.toFixed(1)} uds./sem. · {item.orderCount === 0 ? "Sin pedidos" : item.orderCount === 1 ? "1 pedido en 6 meses" : `${item.orderCount} pedidos en 6 meses`}</strong>
 										</li>
 									))}
 								</ul>
@@ -501,7 +652,15 @@ export default function App() {
 									) : (
 										<>
 											<span>{supply.name}</span>
-											<strong>{formatCurrency(supply.defaultPrice)}</strong>
+												<strong>{formatCurrency(supply.defaultPrice)}</strong>
+												<label className="dashboard-toggle">
+											<input
+												type="checkbox"
+												checked={supply.showInDashboard !== false}
+												onChange={(event) => setSupplyVisibility(supply, event.target.checked)}
+											/>
+											<span>Mostrar en estadísticas</span>
+											</label>
 											<div className="supply-actions">
 												<button type="button" onClick={() => startEditingSupply(supply)}>Editar</button>
 												<button type="button" className="danger-button" onClick={() => removeSupply(supply)}>Eliminar</button>

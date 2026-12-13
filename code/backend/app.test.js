@@ -76,9 +76,9 @@ test("SQLite elimina pedidos y administra suministros en una base temporal", asy
 	assert.equal(supply.defaultPrice, 6.5);
 	assert.ok(supplies.some((item) => item.name === "Heno" && item.defaultPrice === 6.5));
 
-	assert.equal(await updateSupply(supply.id, "Heno premium", 7.25), true);
+	assert.equal(await updateSupply(supply.id, "Heno premium", 7.25, false), true);
 	const updatedSupplies = await listSupplies();
-	assert.ok(updatedSupplies.some((item) => item.id === supply.id && item.name === "Heno premium" && item.defaultPrice === 7.25));
+	assert.ok(updatedSupplies.some((item) => item.id === supply.id && item.name === "Heno premium" && item.defaultPrice === 7.25 && item.showInDashboard === false));
 	assert.equal(await deleteSupply(supply.id), true);
 	assert.equal(await deleteSupply(supply.id), false);
 

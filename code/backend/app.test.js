@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const sqlite3 = require("sqlite3").verbose();
 const {
 	calculateItemTotal,
 	calculateOrderTotal,
@@ -43,6 +44,21 @@ assert.equal(
 test("SQLite elimina pedidos y administra suministros en una base temporal", async () => {
 	const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "horses-test-"));
 	process.env.DB_PATH = path.join(temporaryDirectory, "orders.db");
+
+	await new Promise((resolve, reject) => {
+		const legacyDatabase = new sqlite3.Database(process.env.DB_PATH);
+		legacyDatabase.exec(`
+			CREATE TABLE supplies (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				key TEXT NOT NULL UNIQUE,
+				name TEXT NOT NULL,
+				default_price REAL NOT NULL
+			);
+			INSERT INTO supplies (key, name, default_price) VALUES ('legacy', 'Legado', 1.25);
+		`, (error) => {
+			legacyDatabase.close((closeError) => error || closeError ? reject(error || closeError) : resolve());
+		});
+	});
 
 	const {
 		createOrder,

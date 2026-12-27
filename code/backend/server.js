@@ -33,12 +33,13 @@ app.get("/api/supplies", async (_request, response, next) => {
 app.post("/api/supplies", async (request, response, next) => {
 	const name = typeof request.body.name === "string" ? request.body.name.trim() : "";
 	const defaultPrice = Number(request.body.defaultPrice);
+	const showInDashboard = request.body.showInDashboard !== false;
 	if (!name || !Number.isFinite(defaultPrice) || defaultPrice < 0) {
 		return response.status(400).json({ error: "Suministro no válido" });
 	}
 
 	try {
-		response.status(201).json(await createSupply(name, defaultPrice));
+		response.status(201).json(await createSupply(name, defaultPrice, showInDashboard));
 	} catch (error) {
 		next(error);
 	}
@@ -48,15 +49,16 @@ app.put("/api/supplies/:id", async (request, response, next) => {
 	const id = Number(request.params.id);
 	const name = typeof request.body.name === "string" ? request.body.name.trim() : "";
 	const defaultPrice = Number(request.body.defaultPrice);
+	const showInDashboard = request.body.showInDashboard !== false;
 	if (!Number.isInteger(id) || id < 1 || !name || !Number.isFinite(defaultPrice) || defaultPrice < 0) {
 		return response.status(400).json({ error: "Suministro no válido" });
 	}
 
 	try {
-		if (!(await updateSupply(id, name, defaultPrice))) {
+		if (!(await updateSupply(id, name, defaultPrice, showInDashboard))) {
 			return response.status(404).json({ error: "Suministro no encontrado" });
 		}
-		response.json({ id, name, defaultPrice });
+		response.json({ id, name, defaultPrice, showInDashboard });
 	} catch (error) {
 		next(error);
 	}
@@ -151,6 +153,13 @@ app.delete("/api/orders/:id", async (request, response, next) => {
 	} catch (error) {
 		next(error);
 	}
+});
+
+app.use((request, response, next) => {
+	if (request.method !== "GET" || request.path.startsWith("/api/")) {
+		return next();
+	}
+	response.sendFile(path.join(distributionDirectory, "index.html"));
 });
 
 if (require.main === module) {

@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const sqlite3 = require("sqlite3").verbose();
 const {
 	calculateItemTotal,
 	calculateOrderTotal,
@@ -44,6 +45,21 @@ test("SQLite elimina pedidos y administra suministros en una base temporal", asy
 	const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "horses-test-"));
 	process.env.DB_PATH = path.join(temporaryDirectory, "orders.db");
 
+	await new Promise((resolve, reject) => {
+		const legacyDatabase = new sqlite3.Database(process.env.DB_PATH);
+		legacyDatabase.exec(`
+			CREATE TABLE supplies (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				key TEXT NOT NULL UNIQUE,
+				name TEXT NOT NULL,
+				default_price REAL NOT NULL
+			);
+			INSERT INTO supplies (key, name, default_price) VALUES ('legacy', 'Legado', 1.25);
+		`, (error) => {
+			legacyDatabase.close((closeError) => error || closeError ? reject(error || closeError) : resolve());
+		});
+	});
+
 	const {
 		createOrder,
 		createSupply,
@@ -76,9 +92,9 @@ test("SQLite elimina pedidos y administra suministros en una base temporal", asy
 	assert.equal(supply.defaultPrice, 6.5);
 	assert.ok(supplies.some((item) => item.name === "Heno" && item.defaultPrice === 6.5));
 
-	assert.equal(await updateSupply(supply.id, "Heno premium", 7.25), true);
+	assert.equal(await updateSupply(supply.id, "Heno premium", 7.25, false), true);
 	const updatedSupplies = await listSupplies();
-	assert.ok(updatedSupplies.some((item) => item.id === supply.id && item.name === "Heno premium" && item.defaultPrice === 7.25));
+	assert.ok(updatedSupplies.some((item) => item.id === supply.id && item.name === "Heno premium" && item.defaultPrice === 7.25 && item.showInDashboard === false));
 	assert.equal(await deleteSupply(supply.id), true);
 	assert.equal(await deleteSupply(supply.id), false);
 
